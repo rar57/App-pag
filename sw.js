@@ -1,6 +1,6 @@
 // Primer la xarxa i, sense cobertura, la còpia desada. Només els fitxers de l'app:
 // les dades de Supabase no es desen mai aquí.
-const CACHE = "pagaments-v2";
+const CACHE = "pagaments-v3";
 const FILES = ["./", "app.css", "app.js", "data.js", "logic.js", "config.js", "manifest.webmanifest", "icon-180.png", "icon-192.png"];
 
 self.addEventListener("install", (e) => {
