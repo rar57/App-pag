@@ -53,7 +53,7 @@ const screens = {
   conceptes() {
     const settled = settledKeys(db.entries), a = averages(db.items, db.entries);
     const rows = db.items.filter(ofKind).map((i) => ({ ...i, next: nextDue(i, settled) })).sort((x, y) => (x.next ?? "").localeCompare(y.next ?? "") || x.concept.localeCompare(y.concept, "ca"));
-    const line = (i) => `<li class="${i.kind} ${i.next ? "" : "off"}"><button class="it" data-do="edit" data-id="${esc(i.id)}"><span><strong>${esc(i.concept)}</strong><small>${i.next ? `Pròxim: ${day(i.next)}${i.until && i.months ? ` · fins al ${day(i.until)}` : ""}` : "Acabat"}</small></span><b>${signed(i)}</b></button></li>`;
+    const line = (i) => `<li class="${i.kind} ${i.next ? "" : "off"}"><button class="it" data-do="edit" data-id="${esc(i.id)}"><span><strong>${esc(i.concept)}</strong><small>${i.next ? `Pròxim: ${day(i.next)}${i.until && i.months ? ` · fins al ${day(i.until)}` : ""}${i.notify ? " · avís al mòbil" : ""}` : "Acabat"}</small></span><b>${signed(i)}</b></button></li>`;
     const block = (title, list) => (list.length ? `<section class="list"><div class="head"><h2>${title}</h2><span>${list.length}</span></div><ul>${list.map(line).join("")}</ul></section>` : "");
     return `<h1>Conceptes</h1>${demoNote()}
       <section><h2>Els fixos, de mitjana cada mes</h2>${tiles(a.pay, a.inc, "Pagaments", "Cobraments")}
@@ -61,6 +61,7 @@ const screens = {
       ${seg()}
       ${[1, 2, 3, 6, 12, 0].map((n) => block(n ? EVERY[n] : "Puntuals", rows.filter((i) => i.months === n && i.next))).join("") || `<section><p class="empty">Cap concepte actiu.</p></section>`}
       ${block("Acabats", rows.filter((i) => !i.next))}
+      ${pushBox()}
       <p class="foot"><button data-do="backup">Baixar una còpia de les dades</button>${store.demo ? "" : `<br><button data-do="logout">Sortir</button>`}</p>`;
   },
   fets() {
@@ -127,6 +128,61 @@ function render() {
         <p class="error" role="alert"></p><button class="main wide">Entrar</button></form>`;
 }
 
+// ---------------------------------------------------------------- Avisos al mòbil
+// on: aquest mòbil té els avisos activats. Només es desa aquí; qui els envia és Supabase.
+const PUSH = "pagaments.push";
+const push = { busy: false, note: "" };
+function pushBox() {
+  if (store.demo) return "";
+  const can = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const on = can && Notification.permission === "granted" && localStorage.getItem(PUSH);
+  const body = !can ? `<p>Per activar-los, obre l'app des de la icona de la pantalla d'inici, no des de Safari.</p>`
+    : Notification.permission === "denied" ? `<p>Estan bloquejats. Activa'ls a Configuració → Notificacions → Pagaments.</p>`
+    : on ? `<p>Activats en aquest mòbil.</p><div class="actions"><button data-do="push-on" ${push.busy ? "disabled" : ""}>Enviar una prova</button><button data-do="push-off" ${push.busy ? "disabled" : ""}>Desactivar</button></div>`
+    : `<button class="main wide" data-do="push-on" ${push.busy ? "disabled" : ""}>Activar avisos</button>`;
+  return `<section id="push"><h2>Avisos al mòbil</h2><p class="muted">Un avís 4 setmanes abans dels conceptes marcats, com els seguros.</p>${body}<p role="status">${esc(push.note)}</p></section>`;
+}
+function paintPush(busy, note = "") {
+  Object.assign(push, { busy, note });
+  const el = $("#push");
+  if (el) el.outerHTML = pushBox();
+}
+async function pushOn() {
+  // El permís s'ha de demanar de seguida després del toc: si no, l'iPhone no el mostra.
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") return paintPush(false, permission === "denied" ? "" : "No s'han activat.");
+  paintPush(true, "Activant…");
+  try {
+    const { key } = await store.push({ action: "key" });
+    const reg = await navigator.serviceWorker.ready;
+    const raw = Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+    const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    const { sent } = await store.push({ action: "subscribe", sub: sub.toJSON() });
+    if (!sent) {
+      // Subscripció caducada: es llença perquè el proper intent en creï una de nova.
+      await sub.unsubscribe();
+      throw new Error("L'avís de prova no ha arribat. Torna-ho a provar.");
+    }
+    localStorage.setItem(PUSH, "1");
+    paintPush(false, "T'hauria d'arribar un avís de prova ara mateix.");
+  } catch (e) {
+    if (e instanceof AuthError) return fail(e);
+    paintPush(false, e instanceof TypeError ? "No s'ha pogut connectar. Torna-ho a provar." : e.message);
+  }
+}
+async function pushOff() {
+  paintPush(true);
+  try {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (sub) { await store.push({ action: "unsubscribe", endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    localStorage.removeItem(PUSH);
+    paintPush(false, "Desactivats.");
+  } catch (e) {
+    if (e instanceof AuthError) return fail(e);
+    paintPush(false, "No s'han pogut desactivar. Torna-ho a provar.");
+  }
+}
+
 // ---------------------------------------------------------------- Formularis
 const field = (label, name, v, attrs = "") => `<label>${label}<input name="${name}" value="${esc(v)}" ${attrs}></label>`;
 const select = (label, name, opts, v) => `<label>${label}<select name="${name}">${opts.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
@@ -183,7 +239,8 @@ function itemForm(i) {
     `<fieldset class="radio" aria-label="Tipus">${["payment", "income"].map((k) => `<label><input type="radio" name="kind" value="${k}" ${k === i.kind ? "checked" : ""}><span>${k === "payment" ? "Pagament" : "Cobrament"}</span></label>`).join("")}</fieldset>
     <div class="two">${money(i.amount)}${select("Cada quant", "months", [1, 2, 3, 6, 12, 0].map((n) => [n, EVERY[n]]), i.months)}</div>
     <div class="two">${field("Pròxim venciment", "due", next, `type="date" required`)}<div id="until">${field("Fins quan (opcional)", "until", i.until, `type="date"`)}</div></div>` +
-    `<div id="remind">${select("Ensenya-ho a «Ara»", "remind_days", [[0, "El mes que toca"], [3, "3 dies abans"], [7, "1 setmana abans"], [15, "15 dies abans"], [30, "1 mes abans"], [60, "2 mesos abans"]], i.remind_days)}</div>` +
+    `<div id="remind">${select("Ensenya-ho a «Ara»", "remind_days", [[0, "El mes que toca"], [3, "3 dies abans"], [7, "1 setmana abans"], [15, "15 dies abans"], [30, "1 mes abans"], [60, "2 mesos abans"]], i.remind_days)}
+      <label class="check"><input type="checkbox" name="notify" value="1" ${i.notify ? "checked" : ""}>Avisa'm al mòbil 4 setmanes abans</label></div>` +
     `<label>Comentaris<textarea name="notes" rows="2">${esc(i.notes)}</textarea></label>`,
     {
       run: (v) => {
@@ -194,7 +251,7 @@ function itemForm(i) {
         if (until && until < v.due) throw new Error("«Fins quan» ha de ser posterior al pròxim venciment.");
         return store.save("items", {
           ...(i.id && { id: i.id }), concept: v.concept, kind: v.kind, amount: amountOf(v), months, until,
-          ...(moved && { first_due: v.due }), remind_days: Number(v.remind_days), notes: v.notes,
+          ...(moved && { first_due: v.due }), remind_days: Number(v.remind_days), notify: months !== 1 && !!v.notify, notes: v.notes,
         });
       },
       extra: i.id ? [{ text: "Esborrar", sure: "Segur? Toca per esborrar", msg: "Esborrat", run: () => store.remove("items", i.id) }] : [],
@@ -255,6 +312,8 @@ const actions = {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
+  "push-on": pushOn,
+  "push-off": pushOff,
   logout: () => { store.logout(); db = EMPTY; tab = "ara"; render(); },
   retry: () => start(),
 };

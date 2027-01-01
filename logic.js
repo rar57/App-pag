@@ -51,17 +51,27 @@ export function pending(items, entries, to) {
   return out.sort((a, b) => a.due.localeCompare(b.due) || a.concept.localeCompare(b.concept, "ca"));
 }
 
+// Notificació al mòbil: 4 setmanes abans, un sol cop per venciment. Els mensuals no en tenen.
+export const NOTICE_DAYS = 28;
+export function phoneNotices(items, entries, sent, now) {
+  const before = settledKeys(sent);
+  return pending(items.filter((i) => i.notify && i.months !== 1), entries, addDays(now, NOTICE_DAYS))
+    .filter((o) => o.due >= now && !before.has(key(o.item.id, o.due)))
+    .map((o) => ({ ...o, left: daysBetween(now, o.due) }));
+}
+
 // due: ja ha arribat el venciment i no està fet (és l'avís de l'app).
 // open: la resta del mes, oberta des del dia 1.
 // ahead: mesos següents, només el que no és mensual i ja és dins del marge d'avís.
+const margin = (i) => Math.max(i.remind_days ?? 0, i.notify ? NOTICE_DAYS : 0);
 export function agenda(items, entries, now) {
   const end = addDays(addMonths(`${now.slice(0, 7)}-01`, 1), -1);
-  const far = addDays(now, Math.max(0, ...items.map((i) => i.remind_days ?? 0)));
+  const far = addDays(now, Math.max(0, ...items.map(margin)));
   const g = { due: [], open: [], ahead: [] };
   for (const o of pending(items, entries, far > end ? far : end)) {
     if (o.due <= now) g.due.push(o);
     else if (o.due <= end) g.open.push(o);
-    else if (o.item.months !== 1 && daysBetween(now, o.due) <= (o.item.remind_days ?? 0)) g.ahead.push(o);
+    else if (o.item.months !== 1 && daysBetween(now, o.due) <= margin(o.item)) g.ahead.push(o);
   }
   return g;
 }

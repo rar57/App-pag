@@ -76,6 +76,18 @@ export class Remote {
     const [items, entries] = await Promise.all([this.#all("items"), this.#all("entries")]);
     return { items, entries };
   }
+  // Funció de Supabase que porta les notificacions.
+  async push(body) {
+    await this.#fresh();
+    const r = await fetch(`${this.url}/functions/v1/remind`, {
+      method: "POST",
+      headers: { apikey: this.key, Authorization: `Bearer ${this.session.access}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (r.status === 401) { this.#setSession(null); throw new AuthError("La sessió ha caducat. Torna a entrar."); }
+    if (!r.ok) throw new Error("No s'han pogut canviar els avisos. Torna-ho a provar.");
+    return r.json();
+  }
   async save(table, row) {
     const { id, ...body } = row;
     const rows = id

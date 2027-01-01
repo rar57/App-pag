@@ -83,6 +83,7 @@ nav button[aria-current=page] { color: var(--pay); }
 .badge { position: absolute; top: 2px; left: calc(50% + 8px); min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: var(--card); font-size: 12px; line-height: 18px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .notice { border: 1px solid var(--danger); background: var(--card); color: var(--danger); border-radius: 12px; padding: 12px 14px; }
+#push p:empty { display: none; }
 #add { position: fixed; right: max(16px, calc(50vw - 284px)); bottom: calc(80px + env(safe-area-inset-bottom)); width: 58px; height: 58px; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--pay); color: var(--on-pay); box-shadow: 0 3px 10px rgb(0 0 0 / .25); }
 
 form { display: grid; gap: 14px; }
