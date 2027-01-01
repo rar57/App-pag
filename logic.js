@@ -51,15 +51,17 @@ export function pending(items, entries, to) {
   return out.sort((a, b) => a.due.localeCompare(b.due) || a.concept.localeCompare(b.concept, "ca"));
 }
 
-// Endarrerit · dins del marge d'avís · els propers 30 dies.
+// due: ja ha arribat el venciment i no està fet (és l'avís de l'app).
+// open: la resta del mes, oberta des del dia 1.
+// ahead: mesos següents, només el que no és mensual i ja és dins del marge d'avís.
 export function agenda(items, entries, now) {
-  const far = Math.max(30, ...items.map((i) => i.remind_days ?? 0));
-  const g = { late: [], soon: [], next: [] };
-  for (const o of pending(items, entries, addDays(now, far))) {
-    const left = daysBetween(now, o.due);
-    if (left < 0) g.late.push(o);
-    else if (left <= (o.item.remind_days ?? 0)) g.soon.push(o);
-    else if (left <= 30) g.next.push(o);
+  const end = addDays(addMonths(`${now.slice(0, 7)}-01`, 1), -1);
+  const far = addDays(now, Math.max(0, ...items.map((i) => i.remind_days ?? 0)));
+  const g = { due: [], open: [], ahead: [] };
+  for (const o of pending(items, entries, far > end ? far : end)) {
+    if (o.due <= now) g.due.push(o);
+    else if (o.due <= end) g.open.push(o);
+    else if (o.item.months !== 1 && daysBetween(now, o.due) <= (o.item.remind_days ?? 0)) g.ahead.push(o);
   }
   return g;
 }

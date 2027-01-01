@@ -1,5 +1,5 @@
 import { AuthError, Demo, Remote } from "./data.js";
-import { agenda, averages, daysBetween, forecast, isDue, nextDue, parse, parseAmount, settledKeys, today, total } from "./logic.js";
+import { addMonths, agenda, averages, daysBetween, forecast, isDue, nextDue, parse, parseAmount, settledKeys, today, total } from "./logic.js";
 
 const cfg = window.PAGAMENTS_CONFIG || {};
 const store = cfg.supabaseUrl && cfg.supabaseKey ? new Remote(cfg.supabaseUrl, cfg.supabaseKey) : new Demo();
@@ -36,11 +36,11 @@ const group = (title, rows, cls = "") => (rows.length ? `<section class="list ${
 const screens = {
   ara() {
     const now = forecast(db.items, db.entries, today(), 1)[0], g = agenda(db.items, db.entries, today());
-    const lists = group("Endarrerit", g.late.filter(ofKind), "late") + group("Toca aviat", g.soon.filter(ofKind)) + group("Els propers 30 dies", g.next.filter(ofKind));
-    return `<h1>Ara</h1>${demoNote()}
-      <section>${tiles(now.pay, now.inc, "Queda per pagar", "Queda per cobrar")}<small>Aquest mes${g.late.length ? ", comptant el que està endarrerit" : ""}.</small></section>
+    const lists = group("Ja toca", g.due.filter(ofKind), "late") + group("Obert aquest mes", g.open.filter(ofKind)) + group("Més endavant", g.ahead.filter(ofKind));
+    return `<h1>Ara</h1>${demoNote()}${notice(g.due)}
+      <section>${tiles(now.pay, now.inc, "Queda per pagar", "Queda per cobrar")}<small>Aquest mes${now.rows.some((o) => o.due < `${today().slice(0, 7)}-01`) ? ", comptant el que ve d'abans" : ""}.</small></section>
       ${db.items.length ? seg() : ""}
-      ${lists || `<section><p class="empty">${db.items.length ? "No hi ha res pendent els propers 30 dies." : "Encara no hi ha res. Toca + per afegir el primer pagament o cobrament."}</p></section>`}`;
+      ${lists || `<section><p class="empty">${db.items.length ? "Aquest mes ja ho tens tot fet." : "Encara no hi ha res. Toca + per afegir el primer pagament o cobrament."}</p></section>`}`;
   },
   previsio() {
     const f = forecast(db.items, db.entries, today()), m = f[picked], sum = (k) => f.reduce((t, x) => t + x[k], 0);
@@ -79,6 +79,13 @@ const screens = {
       ${months.length > shown ? `<button class="wide" data-do="older">Mostrar mesos anteriors</button>` : ""}`;
   },
 };
+// Avís del que ja hauria d'estar fet.
+function notice(list) {
+  if (!list.length) return "";
+  const n = (k) => list.filter((o) => o.kind === k).length, pay = n("payment"), inc = n("income");
+  const text = [pay && `${pay} ${pay === 1 ? "pagament" : "pagaments"}`, inc && `${inc} ${inc === 1 ? "cobrament" : "cobraments"}`].filter(Boolean).join(" i ");
+  return `<p class="notice" role="status"><b>Avís:</b> tens ${text} sense marcar com a ${inc ? "fet" : "pagat"}.</p>`;
+}
 const demoNote = () => (store.demo ? `<p class="demo">Dades d'exemple. Els canvis només es desen en aquest navegador.</p>` : "");
 
 function monthDetail(m) {
@@ -110,6 +117,9 @@ function render() {
   const inside = store.loggedIn;
   tabs.hidden = add.hidden = !inside;
   tabs.querySelectorAll("button").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  const n = inside ? agenda(db.items, db.entries, today()).due.length : 0, badge = tabs.querySelector(".badge");
+  badge.hidden = !n;
+  badge.innerHTML = `${n}<span class="sr"> pendents</span>`;
   app.innerHTML = inside ? screens[tab]()
     : `<form id="login"><h1>Pagaments</h1>
         <label>Correu<input name="email" type="email" autocomplete="username" required></label>
@@ -173,7 +183,7 @@ function itemForm(i) {
     `<fieldset class="radio" aria-label="Tipus">${["payment", "income"].map((k) => `<label><input type="radio" name="kind" value="${k}" ${k === i.kind ? "checked" : ""}><span>${k === "payment" ? "Pagament" : "Cobrament"}</span></label>`).join("")}</fieldset>
     <div class="two">${money(i.amount)}${select("Cada quant", "months", [1, 2, 3, 6, 12, 0].map((n) => [n, EVERY[n]]), i.months)}</div>
     <div class="two">${field("Pròxim venciment", "due", next, `type="date" required`)}<div id="until">${field("Fins quan (opcional)", "until", i.until, `type="date"`)}</div></div>` +
-    select("Avisa'm", "remind_days", [[0, "El mateix dia"], [3, "3 dies abans"], [7, "1 setmana abans"], [15, "15 dies abans"], [30, "1 mes abans"], [60, "2 mesos abans"]], i.remind_days) +
+    `<div id="remind">${select("Ensenya-ho a «Ara»", "remind_days", [[0, "El mes que toca"], [3, "3 dies abans"], [7, "1 setmana abans"], [15, "15 dies abans"], [30, "1 mes abans"], [60, "2 mesos abans"]], i.remind_days)}</div>` +
     `<label>Comentaris<textarea name="notes" rows="2">${esc(i.notes)}</textarea></label>`,
     {
       run: (v) => {
@@ -189,7 +199,10 @@ function itemForm(i) {
       },
       extra: i.id ? [{ text: "Esborrar", sure: "Segur? Toca per esborrar", msg: "Esborrat", run: () => store.remove("items", i.id) }] : [],
     });
-  const months = dlg.querySelector("[name=months]"), paint = () => (dlg.querySelector("#until").hidden = months.value === "0");
+  const months = dlg.querySelector("[name=months]"), paint = () => {
+    dlg.querySelector("#until").hidden = months.value === "0";
+    dlg.querySelector("#remind").hidden = months.value === "1";  // Els mensuals s'obren el dia 1.
+  };
   months.onchange = paint;
   paint();
 }
@@ -221,10 +234,12 @@ function undoForm(e) {
 }
 
 // ---------------------------------------------------------------- Accions
+// Venciment habitual: el dia 7.
+const nextSeventh = () => { const d = `${today().slice(0, 7)}-07`; return d >= today() ? d : addMonths(d, 1); };
 const itemOf = (d) => db.items.find((i) => i.id === d.id);
 const actions = {
   filter: (d) => { filter = d.k; render(); app.querySelector(`[data-k="${d.k}"]`).focus({ preventScroll: true }); },
-  new: () => itemForm({ kind: filter === "income" ? "income" : "payment", months: 1, first_due: today(), remind_days: 7 }),
+  new: () => itemForm({ kind: filter === "income" ? "income" : "payment", months: 1, first_due: nextSeventh(), remind_days: 30 }),
   edit: (d) => itemForm(itemOf(d)),
   done: (d) => doneForm(itemOf(d), d.due),
   undo: (d) => undoForm(db.entries.find((e) => e.id === d.id)),
