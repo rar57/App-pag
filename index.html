@@ -6,8 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#f4f5f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-title" content="Pagaments">
   <title>Pagaments</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -18,12 +18,12 @@
 <body>
   <main id="app" tabindex="-1"><p class="empty">Carregant…</p></main>
   <nav id="tabs" aria-label="Seccions" hidden>
-    <button data-tab="ara"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>Ara<span class="badge" hidden></span></button>
-    <button data-tab="previsio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6M12 20V9M19 20V4"/></svg>Previsió</button>
-    <button data-tab="conceptes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Conceptes</button>
-    <button data-tab="fets"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>Fets</button>
+    <button data-tab="ara"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v15H5zM5 10h14M9 3v4M15 3v4"/></svg>Ara<span class="badge" hidden></span></button>
+    <button data-tab="previsio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V5M19 20v-10"/></svg>Previsió</button>
+    <button id="add" data-do="new" aria-label="Afegir concepte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button data-tab="conceptes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Conceptes</button>
+    <button data-tab="fets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Fets</button>
   </nav>
-  <button id="add" data-do="new" aria-label="Afegir concepte" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
   <p id="toast" role="status"></p>
   <script src="config.js"></script>

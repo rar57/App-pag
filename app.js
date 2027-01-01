@@ -9,7 +9,7 @@ const EVERY = { 1: "Mensual", 2: "Cada 2 mesos", 3: "Trimestral", 6: "Semestral"
 const KINDS = { all: "Tot", payment: "Pagaments", income: "Cobraments" };
 
 const EMPTY = { items: [], entries: [] };
-let db = EMPTY, tab = "ara", filter = "all", picked = 0, shown = 6;
+let db = EMPTY, tab = "ara", filter = "all", picked = null, shown = 6;
 
 // ---------------------------------------------------------------- Format
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -19,48 +19,71 @@ const signed = (r) => `${r.kind === "income" ? "+" : "−"}${eur(r.amount)}`;
 const date = (s, o) => parse(s).toLocaleDateString("ca-ES", o);
 const day = (s) => date(s, s.slice(0, 4) === today().slice(0, 4) ? { day: "numeric", month: "short" } : { day: "numeric", month: "numeric", year: "numeric" });
 const month = (m) => date(`${m}-01`, { month: "long", year: "numeric" });
+const long = (s) => date(s, { day: "numeric", month: "long", ...(s.slice(0, 4) !== today().slice(0, 4) && { year: "numeric" }) });
+// El dia ja surt al quadret: la data sencera només cal si és d'un altre mes.
 const when = (s) => {
-  const n = daysBetween(today(), s);
-  return `${day(s)} · ${n === 0 ? "avui" : n === 1 ? "demà" : n === -1 ? "ahir" : n < 0 ? `fa ${-n} dies` : `d'aquí a ${n} dies`}`;
+  const n = daysBetween(today(), s), far = s.slice(0, 7) !== today().slice(0, 7);
+  return `${far ? `${day(s)} · ` : ""}${n === 0 ? "avui" : n === 1 ? "demà" : n === -1 ? "ahir" : n < 0 ? `fa ${-n} dies` : `d'aquí a ${n} dies`}`;
 };
+// «gener» si és d'aquest any; si no, «desembre del 2026».
+const monthName = (m) => (m.slice(0, 4) === today().slice(0, 4) ? date(`${m}-01`, { month: "long" }) : month(m));
 const ofKind = (r) => filter === "all" || r.kind === filter;
-const TICK = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>`;
+const TICK = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>`;
+const BELL = `<svg class="bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span class="sr">, avís al mòbil</span>`;
 
 // ---------------------------------------------------------------- Peces
 const tiles = (pay, inc, a, b) => `<dl class="tiles"><div><dt><i class="k"></i>${a}</dt><dd>${eur(pay)}</dd></div><div><dt><i class="k income"></i>${b}</dt><dd>${eur(inc)}</dd></div></dl>`;
 const seg = () => `<div class="seg" role="group" aria-label="Què es mostra">${Object.entries(KINDS).map(([k, t]) => `<button data-do="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join("")}</div>`;
-const occurrence = (o, note = when(o.due)) => `<li class="${o.kind}"><button class="it" data-do="edit" data-id="${esc(o.item.id)}"><span><strong>${esc(o.concept)}</strong><small>${note}</small></span><b>${signed(o)}</b></button><button class="tick" data-do="done" data-id="${esc(o.item.id)}" data-due="${o.due}" aria-label="Marcar com a fet: ${esc(o.concept)}, ${day(o.due)}">${TICK}</button></li>`;
-const group = (title, rows, cls = "") => (rows.length ? `<section class="list ${cls}"><div class="head"><h2>${title}</h2><span>${rows.length}</span></div><ul>${rows.map((o) => occurrence(o)).join("")}</ul></section>` : "");
+const head = (title, side = "") => `<div class="head"><h2 class="cap">${title}</h2><span>${side}</span></div>`;
+const list = (title, rows, side) => (rows.length ? `<section class="list">${head(title, side)}<ul>${rows.join("")}</ul></section>` : "");
+const tile = (s) => `<span class="tile" aria-hidden="true">${Number(s.slice(8))}</span>`;
+const occurrence = (o, note = when(o.due)) => `<li class="${o.kind} ${o.due <= today() ? "late" : ""}"><button class="it" data-do="edit" data-id="${esc(o.item.id)}">${tile(o.due)}<span><strong>${esc(o.concept)}</strong>${note ? `<small>${note}</small>` : ""}</span><b>${signed(o)}</b></button><button class="tick" data-do="done" data-id="${esc(o.item.id)}" data-due="${o.due}" aria-label="Marcar com a fet: ${esc(o.concept)}, ${day(o.due)}">${TICK}</button></li>`;
+// Un requadre per mes de l'any: marcats, els mesos en què cau el concepte.
+const strip = (i) => {
+  const first = Number(i.first_due.slice(5, 7)) - 1, on = new Set(Array.from({ length: 12 }, (_, k) => (first + k * i.months) % 12));
+  return `<span class="strip" aria-hidden="true">${Array.from({ length: 12 }, (_, m) => `<i${on.has(m) ? ` class="on"` : ""}></i>`).join("")}</span>`;
+};
 
 // ---------------------------------------------------------------- Pantalles
 const screens = {
   ara() {
     const now = forecast(db.items, db.entries, today(), 1)[0], g = agenda(db.items, db.entries, today());
-    const lists = group("Ja toca", g.due.filter(ofKind), "late") + group("Obert aquest mes", g.open.filter(ofKind)) + group("Més endavant", g.ahead.filter(ofKind));
-    return `<h1>Ara</h1>${demoNote()}${notice(g.due)}
-      <section>${tiles(now.pay, now.inc, "Queda per pagar", "Queda per cobrar")}<small>Aquest mes${now.rows.some((o) => o.due < `${today().slice(0, 7)}-01`) ? ", comptant el que ve d'abans" : ""}.</small></section>
-      ${db.items.length ? seg() : ""}
+    const done = db.entries.filter((e) => !e.skipped && e.done_on.slice(0, 7) === today().slice(0, 7));
+    const part = (cls, title, left, kind, word) => {
+      const made = total(done, kind);
+      return `<div class="${cls}"><dt>${title}</dt><dd><strong>${eur(left)}</strong><progress value="${made}" max="${made + left || 1}" aria-label="${eur(made)} ${word}"></progress><small>${eur(made)} ${word}</small></dd></div>`;
+    };
+    const lists = [["Ja toca", g.due], ["Aquest mes", g.open], ["Més endavant", g.ahead]].map(([t, rows]) => list(t, rows.filter(ofKind).map((o) => occurrence(o)))).join("");
+    return `<header><h1 class="cap">${date(today(), { month: "long" })}</h1><span>${date(today(), { weekday: "long" })} ${Number(today().slice(8))}</span></header>${demoNote()}
+      <section class="hero"><dl>${part("payment", "Queda per pagar", now.pay, "payment", "ja pagats")}${part("income", "Per cobrar", now.inc, "income", "rebuts")}</dl></section>
+      ${notice(g.due)}${db.items.length ? seg() : ""}
       ${lists || `<section><p class="empty">${db.items.length ? "Aquest mes ja ho tens tot fet." : "Encara no hi ha res. Toca + per afegir el primer pagament o cobrament."}</p></section>`}`;
   },
   previsio() {
-    const f = forecast(db.items, db.entries, today()), m = f[picked], sum = (k) => f.reduce((t, x) => t + x[k], 0);
-    return `<h1>Previsió</h1>${demoNote()}
-      <section><h2>Els propers 12 mesos</h2>${tiles(sum("pay"), sum("inc"), "Pagaments", "Cobraments")}
+    const f = forecast(db.items, db.entries, today()), sum = (k) => f.reduce((t, x) => t + x[k], 0), { aside } = averages(db.items, db.entries);
+    picked ??= dearest(f);
+    return `<header><h1>Previsió</h1><span>12 mesos</span></header>${demoNote()}
+      <section>${tiles(sum("pay"), sum("inc"), "Pagaràs", "Cobraràs")}
         ${chart(f)}
         <details><summary>Veure-ho en taula</summary><table><thead><tr><th>Mes</th><th>Pagaments</th><th>Cobraments</th></tr></thead><tbody>${f.map((x) => `<tr><td>${month(x.month)}</td><td>${eur(x.pay)}</td><td>${eur(x.inc)}</td></tr>`).join("")}</tbody></table></details></section>
-      <section class="list" id="month" aria-live="polite">${monthDetail(m)}</section>`;
+      ${aside ? `<p class="tip">Guarda <b>${eur(aside)} cada mes</b> i tindràs coberts els pagaments que no són mensuals.</p>` : ""}
+      <section class="list" id="month" aria-live="polite">${monthDetail(f)}</section>`;
   },
   conceptes() {
     const settled = settledKeys(db.entries), a = averages(db.items, db.entries);
     const rows = db.items.filter(ofKind).map((i) => ({ ...i, next: nextDue(i, settled) })).sort((x, y) => (x.next ?? "").localeCompare(y.next ?? "") || x.concept.localeCompare(y.concept, "ca"));
-    const line = (i) => `<li class="${i.kind} ${i.next ? "" : "off"}"><button class="it" data-do="edit" data-id="${esc(i.id)}"><span><strong>${esc(i.concept)}</strong><small>${i.next ? `Pròxim: ${day(i.next)}${i.until && i.months ? ` · fins al ${day(i.until)}` : ""}${i.notify ? " · avís al mòbil" : ""}` : "Acabat"}</small></span><b>${signed(i)}</b></button></li>`;
-    const block = (title, list) => (list.length ? `<section class="list"><div class="head"><h2>${title}</h2><span>${list.length}</span></div><ul>${list.map(line).join("")}</ul></section>` : "");
-    return `<h1>Conceptes</h1>${demoNote()}
-      <section><h2>Els fixos, de mitjana cada mes</h2>${tiles(a.pay, a.inc, "Pagaments", "Cobraments")}
-        ${a.aside ? `<p>Guarda uns <b>${eur(a.aside)}</b> cada mes i tindràs coberts els pagaments que no són mensuals.</p>` : ""}</section>
-      ${seg()}
-      ${[1, 2, 3, 6, 12, 0].map((n) => block(n ? EVERY[n] : "Puntuals", rows.filter((i) => i.months === n && i.next))).join("") || `<section><p class="empty">Cap concepte actiu.</p></section>`}
-      ${block("Acabats", rows.filter((i) => !i.next))}
+    const line = (i) => {
+      const spaced = i.next && i.months > 1, late = i.next && i.next <= today();
+      const note = [!i.next ? "Acabat" : late ? `Pendent: ${long(i.next)}` : `Pròxim: ${long(i.next)}`, i.next && i.until && i.months && `fins al ${day(i.until)}`].filter(Boolean).join(" · ");
+      return `<li class="${i.kind} ${i.next ? "" : "off"} ${late ? "late" : ""}"><button class="it ${spaced ? "year" : ""}" data-do="edit" data-id="${esc(i.id)}">${spaced ? "" : tile(i.next ?? i.first_due)}<span><strong>${esc(i.concept)}${i.notify ? BELL : ""}</strong><small>${spaced ? `<span class="sr">${EVERY[i.months]}. </span>` : ""}${note}</small></span><b>${signed(i)}</b>${spaced ? strip(i) : ""}</button></li>`;
+    };
+    const live = rows.filter((i) => i.next), spaced = live.filter((i) => i.months > 1);
+    const blocks = list(spaced.some((i) => i.months < 6) ? "Cada uns quants mesos" : "Un o dos cops l'any", spaced.map(line), "de gener a desembre")
+      + list("Cada mes", live.filter((i) => i.months === 1).map(line)) + list("Puntuals", live.filter((i) => !i.months).map(line));
+    return `<header><h1>Conceptes</h1></header>${demoNote()}${seg()}
+      ${blocks || `<section><p class="empty">Cap concepte actiu.</p></section>`}
+      ${list("Acabats", rows.filter((i) => !i.next).map(line))}
+      <section><h2>Els fixos, de mitjana cada mes</h2>${tiles(a.pay, a.inc, "Pagaments", "Cobraments")}</section>
       ${pushBox()}
       <p class="foot"><button data-do="backup">Baixar una còpia de les dades</button>${store.demo ? "" : `<br><button data-do="logout">Sortir</button>`}</p>`;
   },
@@ -70,13 +93,17 @@ const screens = {
       const m = e.done_on.slice(0, 7);
       by.set(m, [...(by.get(m) ?? []), e]);
     }
-    const line = (e) => `<li class="${e.kind} ${e.skipped ? "off" : ""}"><button class="it" data-do="undo" data-id="${esc(e.id)}"><span><strong>${esc(e.concept)}</strong><small>${e.skipped ? `No tocava · venciment ${day(e.due)}` : `${day(e.done_on)}${e.due === e.done_on ? "" : ` · venciment ${day(e.due)}`}`}</small></span><b>${e.skipped ? "—" : signed(e)}</b></button></li>`;
+    const line = (e) => {
+      const note = e.skipped ? `No tocava · venciment ${day(e.due)}` : e.due === e.done_on ? "" : `venciment ${day(e.due)}`;
+      return `<li class="${e.kind} ${e.skipped ? "off" : ""}"><button class="it" data-do="undo" data-id="${esc(e.id)}">${tile(e.done_on)}<span><strong>${esc(e.concept)}</strong>${note ? `<small>${note}</small>` : ""}</span><b>${e.skipped ? "—" : signed(e)}</b></button></li>`;
+    };
     const months = [...by];
-    return `<h1>Fets</h1>${demoNote()}${seg()}
-      ${months.slice(0, shown).map(([m, list]) => {
-        const real = list.filter((e) => !e.skipped);
-        return `<section class="list"><h2 class="cap">${month(m)}</h2><small class="head">${[["payment", "Pagat"], ["income", "Cobrat"]].filter(([k]) => filter === "all" || k === filter).map(([k, t]) => `${t}: ${eur(total(real, k))}`).join(" · ")}</small><ul>${list.map(line).join("")}</ul></section>`;
+    return `<header><h1>Fets</h1></header>${demoNote()}${seg()}
+      ${months.slice(0, shown).map(([m, rows]) => {
+        const real = rows.filter((e) => !e.skipped);
+        return list(monthName(m), rows.map(line), [["payment", "−"], ["income", "+"]].filter(([k]) => filter === "all" || k === filter).map(([k, t]) => `${t}${eur(total(real, k))}`).join(" / "));
       }).join("") || `<section><p class="empty">Aquí sortirà tot el que marquis com a fet.</p></section>`}
+      ${months.length ? `<p class="foot">Toca un moviment per desfer-lo.</p>` : ""}
       ${months.length > shown ? `<button class="wide" data-do="older">Mostrar mesos anteriors</button>` : ""}`;
   },
 };
@@ -89,28 +116,29 @@ function notice(list) {
 }
 const demoNote = () => (store.demo ? `<p class="demo">Dades d'exemple. Els canvis només es desen en aquest navegador.</p>` : "");
 
-function monthDetail(m) {
-  const now = today(), late = picked ? 0 : m.rows.filter((o) => o.due < now).length, net = m.inc - m.pay;
-  return `<h2 class="cap">${month(m.month)}</h2>
-    <p class="muted">${picked ? "" : "El que queda. "}Pagaments ${eur(m.pay)} · Cobraments ${eur(m.inc)} · Diferència ${net < 0 ? "−" : "+"}${eur(Math.abs(net))}${late ? `. Inclou ${late} ${late === 1 ? "endarrerit" : "endarrerits"}` : ""}.</p>
-    ${m.rows.length ? `<ul>${m.rows.map((o) => occurrence(o, o.due < now ? when(o.due) : day(o.due))).join("")}</ul>` : ""}`;
+// El mes amb més pagaments: és el que s'obre d'entrada.
+const dearest = (f) => f.reduce((best, m, i) => (m.pay > f[best].pay ? i : best), 0);
+function monthDetail(f) {
+  const m = f[picked], now = today(), late = picked ? 0 : m.rows.filter((o) => o.due < now).length, net = m.inc - m.pay;
+  return `${head(`${monthName(m.month)}${m.pay && picked === dearest(f) ? ", el mes més car" : ""}`, `−${eur(m.pay)}`)}
+    <p class="muted">${picked ? "" : "El que queda. "}Cobraments ${eur(m.inc)} · Diferència ${net < 0 ? "−" : "+"}${eur(Math.abs(net))}${late ? `. Inclou ${late} ${late === 1 ? "endarrerit" : "endarrerits"}` : ""}.</p>
+    ${m.rows.length ? `<ul>${m.rows.map((o) => occurrence(o, o.due < now ? when(o.due) : "")).join("")}</ul>` : ""}`;
 }
 
 // Dues barres per mes, del mateix eix. Tocar un mes n'ensenya el detall a sota.
 function chart(f) {
-  const W = 340, H = 190, top = 10, base = 164, left = 34, slot = (W - left) / f.length, w = 9;
+  const W = 340, H = 186, top = 8, base = 156, slot = W / f.length, w = 9;
   const max = Math.max(1, ...f.flatMap((m) => [m.pay, m.inc]));
-  const mag = 10 ** Math.floor(Math.log10(max / 2)), step = Math.max(1, [1, 2, 2.5, 5, 10].map((k) => k * mag).find((s) => s * 2 >= max));
-  const y = (v) => base - (v / (step * 2)) * (base - top);
+  const y = (v) => base - (v / max) * (base - top);
   const bar = (x, v, cls) => {
     const h = base - y(v), r = Math.min(3, h);
     return v ? `<path class="${cls}" d="M${x} ${base}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>` : "";
   };
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Pagaments i cobraments per mes">
-    ${[0, 1, 2].map((k) => `<line class="${k ? "" : "zero"}" x1="${left}" x2="${W}" y1="${y(k * step)}" y2="${y(k * step)}"/><text class="y" x="0" y="${y(k * step) + 4}">${(k * step).toLocaleString("ca-ES")}</text>`).join("")}
+<line x1="0" x2="${W}" y1="${base}" y2="${base}"/>
     ${f.map((m, i) => {
-      const x = left + i * slot, mid = x + slot / 2;
-      return `<g class="hit ${i === picked ? "on" : ""}" data-do="pick" data-i="${i}" tabindex="0" role="button" aria-pressed="${i === picked}" aria-label="${month(m.month)}: pagaments ${eur(m.pay)}, cobraments ${eur(m.inc)}"><title>${month(m.month)}: −${eur(m.pay)} / +${eur(m.inc)}</title><rect x="${x}" y="0" width="${slot}" height="${H}" rx="5"/>${bar(mid - w - 1, m.pay, "pay")}${bar(mid + 1, m.inc, "inc")}<text x="${mid}" y="${H - 9}">${date(`${m.month}-01`, { month: "narrow" }).toUpperCase()}</text></g>`;
+      const x = i * slot, mid = x + slot / 2;
+      return `<g class="hit ${i === picked ? "on" : ""}" data-do="pick" data-i="${i}" tabindex="0" role="button" aria-pressed="${i === picked}" aria-label="${month(m.month)}: pagaments ${eur(m.pay)}, cobraments ${eur(m.inc)}"><title>${month(m.month)}: −${eur(m.pay)} / +${eur(m.inc)}</title><rect x="${x}" y="0" width="${slot}" height="${H}" rx="8"/>${bar(mid - w - 1, m.pay, "pay")}${bar(mid + 1, m.inc, "inc")}<text x="${mid}" y="${H - 9}">${date(`${m.month}-01`, { month: "long" })[0].toUpperCase()}</text></g>`;
     }).join("")}</svg>`;
 }
 
@@ -194,9 +222,9 @@ const amountOf = (v) => {
 };
 
 // extra: altres botons { text, run, msg, sure }. Els que porten «sure» demanen un segon toc.
-function openForm(title, body, { ok = "Desar", run, msg = "Desat", extra = [] }) {
-  dlg.innerHTML = `<form method="dialog"><h2 id="dlg-title" tabindex="-1">${title}</h2>${body}<p class="error" role="alert"></p>
-    <div class="actions">${run ? `<button class="main">${ok}</button>` : ""}${extra.map((x, i) => `<button type="button" class="${x.sure ? "danger" : ""}" data-x="${i}">${x.text}</button>`).join("")}<button type="button" data-x="close">Cancel·lar</button></div></form>`;
+function openForm(title, body, { sub = "", ok = "Desar", run, msg = "Desat", extra = [] }) {
+  dlg.innerHTML = `<form method="dialog"><div class="top"><div><h2 id="dlg-title" tabindex="-1">${title}</h2>${sub}</div><button type="button" data-x="close" aria-label="Tancar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${body}<p class="error" role="alert"></p>
+    <div class="actions">${run ? `<button class="main wide">${ok}</button>` : ""}${extra.map((x, i) => `<button type="button" class="plain ${x.sure ? "danger" : ""}" data-x="${i}">${x.text}</button>`).join("")}</div></form>`;
   const form = dlg.firstElementChild, error = form.querySelector(".error");
   const act = async (fn, text) => {
     const buttons = form.querySelectorAll("button");
@@ -268,10 +296,10 @@ function doneForm(i, due) {
   const pay = i.kind === "payment";
   const entry = (o) => store.save("entries", { item_id: i.id, due, concept: i.concept, kind: i.kind, skipped: false, ...o });
   openForm(esc(i.concept),
-    `<p class="muted">Venciment: ${day(due)}</p><div class="two">${money(i.amount)}${field(pay ? "Pagat el dia" : "Cobrat el dia", "done_on", today(), `type="date" required`)}</div>
+    `<div class="big">${money(i.amount)}</div>${field(pay ? "Pagat el dia" : "Cobrat el dia", "done_on", today(), `type="date" required`)}
     ${i.months ? `<label class="check"><input type="checkbox" name="keep" value="1">Fes servir aquest import a partir d'ara</label>` : ""}`,
     {
-      ok: pay ? "Pagat" : "Cobrat", msg: pay ? "Marcat com a pagat" : "Marcat com a cobrat",
+      sub: `<p class="${due <= today() ? "overdue" : "muted"}">Venciment: ${long(due)}</p>`, ok: pay ? "Pagat" : "Cobrat", msg: pay ? "Marcat com a pagat" : "Marcat com a cobrat",
       run: async (v) => {
         const amount = amountOf(v);
         // Primer l'import: si falla la segona petició, es pot repetir sense duplicar res.
@@ -303,7 +331,7 @@ const actions = {
   pick: (d) => {
     picked = Number(d.i);
     app.querySelectorAll(".hit").forEach((g, i) => { g.classList.toggle("on", i === picked); g.setAttribute("aria-pressed", i === picked); });
-    $("#month").innerHTML = monthDetail(forecast(db.items, db.entries, today())[picked]);
+    $("#month").innerHTML = monthDetail(forecast(db.items, db.entries, today()));
   },
   older: () => { shown += 12; render(); },
   backup: () => {
@@ -341,7 +369,7 @@ tabs.addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
   if (!b) return;
   tab = b.dataset.tab;
-  picked = 0;
+  picked = null;
   render();
   scrollTo(0, 0);
   app.focus({ preventScroll: true });
