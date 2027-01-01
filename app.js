@@ -9,7 +9,7 @@ const EVERY = { 1: "Mensual", 2: "Cada 2 mesos", 3: "Trimestral", 6: "Semestral"
 const KINDS = { all: "Tot", payment: "Pagaments", income: "Cobraments" };
 
 const EMPTY = { items: [], entries: [] };
-let db = EMPTY, tab = "ara", filter = "all", picked = null, shown = 6;
+let db = EMPTY, tab = "ara", filter = "all", picked = 0, shown = 6;
 
 // ---------------------------------------------------------------- Format
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -61,7 +61,6 @@ const screens = {
   },
   previsio() {
     const f = forecast(db.items, db.entries, today()), sum = (k) => f.reduce((t, x) => t + x[k], 0), { aside } = averages(db.items, db.entries);
-    picked ??= dearest(f);
     return `<header><h1>Previsió</h1><span>12 mesos</span></header>${demoNote()}
       <section>${tiles(sum("pay"), sum("inc"), "Pagaràs", "Cobraràs")}
         ${chart(f)}
@@ -116,7 +115,7 @@ function notice(list) {
 }
 const demoNote = () => (store.demo ? `<p class="demo">Dades d'exemple. Els canvis només es desen en aquest navegador.</p>` : "");
 
-// El mes amb més pagaments: és el que s'obre d'entrada.
+// El mes amb més pagaments.
 const dearest = (f) => f.reduce((best, m, i) => (m.pay > f[best].pay ? i : best), 0);
 function monthDetail(f) {
   const m = f[picked], now = today(), late = picked ? 0 : m.rows.filter((o) => o.due < now).length, net = m.inc - m.pay;
@@ -369,7 +368,7 @@ tabs.addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
   if (!b) return;
   tab = b.dataset.tab;
-  picked = null;
+  picked = 0;
   render();
   scrollTo(0, 0);
   app.focus({ preventScroll: true });
